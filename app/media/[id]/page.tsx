@@ -1,424 +1,373 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { 
-  Play, Download, Star, Calendar, Film, Tv, Clock, 
-  Users, Youtube, Info, Globe, ArrowRight, Heart, 
-  Share2, Check, Sparkles, DollarSign, Layers
-} from 'lucide-react';
+import { useParams } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://pcgwfnevqoowerjeyhgk.supabase.co',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBjZ3dmbmV2cW9vd2VyamV5aGdrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MzY4MDc3NzMsImV4cCI6MjA1MjM4Mzc3M30.b8nF7R4w04iT3vjXU8p2kM7aV8xG7g4_6Xb0fXqI3Xv'
-);
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://pcgwfnevqoowerjeyhgk.supabase.co';
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBjZ3dmbmV2cW9vd2VyamV5aGdrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDEyMzg3NjgsImV4cCI6MjA1NjgxNDc2OH0.m9bQ21Qv9aI6L-f3gEsqFp2rU8P4eB3qVfT-YgM2UeU';
+const supabase = createClient(supabaseUrl, supabaseKey);
 
-const TMDB_API_KEY = "204ce203e280acdfec221ea09ea5e763";
-const DIRECT_AD_LINK = 'https://uplcm.com/4/12311730';
+const TMDB_API_KEY = '204ce203e280acdfec221ea09ea5e763';
 
-export default function MediaDetailsPage() {
-  const { id } = useParams();
-  const router = useRouter();
+export default function MediaDetailPage() {
+  const params = useParams();
+  const id = params?.id as string;
 
   const [media, setMedia] = useState<any>(null);
-  const [details, setDetails] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [trailerKey, setTrailerKey] = useState<string | null>(null);
-  const [showTrailer, setShowTrailer] = useState(false);
-  const [inWatchlist, setInWatchlist] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [seasons, setSeasons] = useState<any[]>([]);
+  const [activeSeason, setActiveSeason] = useState<number>(1);
+  const [episodes, setEpisodes] = useState<any[]>([]);
+  const [loadingEpisodes, setLoadingEpisodes] = useState<boolean>(false);
+  const [downloadLink, setDownloadLink] = useState('https://uplcm.com/4/12311730');
 
   useEffect(() => {
     async function loadData() {
-      if (!id) return;
-      setLoading(true);
-
-      // 1. جلب من Supabase
-      const { data: dbData } = await supabase.from('media').select('*').eq('id', id).single();
-      setMedia(dbData);
-
-      const mediaType = dbData?.media_type || 'movie';
-
-      // 2. إثراء الصفحة بالتفاصيل الكاملة من TMDB
       try {
-        const res = await fetch(`https://api.themoviedb.org/3/${mediaType}/${id}?api_key=${TMDB_API_KEY}&language=ar&append_to_response=credits,videos,recommendations,similar`);
-        const tmdbData = await res.json();
-        if (tmdbData.id) {
-          setDetails(tmdbData);
+        setLoading(true);
 
-          // استخراج التريلر
-          const trailer = tmdbData.videos?.results?.find((v: any) => v.type === 'Trailer' && v.site === 'YouTube') 
-                       || tmdbData.videos?.results?.[0];
-          if (trailer?.key) {
-            setTrailerKey(trailer.key);
+        // رابط Monetag
+        const { data: setts } = await supabase.from('site_settings').select('monetag_direct_link').eq('id', 'global_config').single();
+        if (setts?.monetag_direct_link) setDownloadLink(setts.monetag_direct_link);
+
+        // جلب العمل
+        let { data } = await supabase.from('media').select('*').eq('id', id).single();
+
+        // لو لم يكن مخزناً في قاعدة البيانات، اجلبه مباشرة من TMDB
+        if (!data) {
+          let res = await fetch(`https://api.themoviedb.org/3/movie/${id}?api_key=${TMDB_API_KEY}&language=ar-SA&append_to_response=credits,videos`);
+          let mData = await res.json();
+          let mType = 'movie';
+
+          if (!mData?.id) {
+            res = await fetch(`https://api.themoviedb.org/3/tv/${id}?api_key=${TMDB_API_KEY}&language=ar-SA&append_to_response=credits,videos`);
+            mData = await res.json();
+            mType = 'tv';
+          }
+
+          if (mData?.id) {
+            const cast = (mData.credits?.cast || []).slice(0, 10).map((c: any) => ({
+              name: c.name,
+              character: c.character,
+              profile_path: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null,
+            }));
+
+            data = {
+              id: mData.id,
+              title: mData.title || mData.name,
+              original_title: mData.original_title || mData.original_name,
+              overview: mData.overview || 'عمل سينمائي حصري مترجم بدقة 4K على سينما بلاس VIP.',
+              poster_path: mData.poster_path ? `https://image.tmdb.org/t/p/w500${mData.poster_path}` : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500',
+              backdrop_path: mData.backdrop_path ? `https://image.tmdb.org/t/p/original${mData.backdrop_path}` : null,
+              media_type: mType,
+              release_date: mData.release_date || mData.first_air_date || '2024',
+              vote_average: mData.vote_average || 8.5,
+              genres: (mData.genres || []).map((g: any) => g.name),
+              cast_list: cast,
+              number_of_seasons: mData.number_of_seasons || 1
+            };
           }
         }
-      } catch (e) {
-        console.error(e);
+
+        if (data) {
+          setMedia(data);
+
+          // التريلر الرسمي
+          const vidRes = await fetch(`https://api.themoviedb.org/3/${data.media_type}/${id}/videos?api_key=${TMDB_API_KEY}`);
+          const vidData = await vidRes.json();
+          const trailer = (vidData.results || []).find((v: any) => v.type === 'Trailer' && v.site === 'YouTube');
+          if (trailer) setTrailerKey(trailer.key);
+
+          // لو كان مسلسلاً، نجهز مواسمه وحلقاته
+          if (data.media_type === 'tv') {
+            const tvDetailRes = await fetch(`https://api.themoviedb.org/3/tv/${id}?api_key=${TMDB_API_KEY}&language=ar-SA`);
+            const tvDetail = await tvDetailRes.json();
+            if (tvDetail.seasons) {
+              const validSeasons = tvDetail.seasons.filter((s: any) => s.season_number > 0);
+              setSeasons(validSeasons.length > 0 ? validSeasons : [{ season_number: 1, name: 'الموسم 1' }]);
+              loadSeasonEpisodes(1);
+            }
+          }
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
       }
-
-      // فحص قائمة المفضلة
-      try {
-        const wl = JSON.parse(localStorage.getItem('cinema_watchlist') || '[]');
-        setInWatchlist(wl.some((item: any) => item.id === Number(id)));
-      } catch (e) {}
-
-      setLoading(false);
     }
 
-    loadData();
+    if (id) loadData();
   }, [id]);
 
-  const toggleWatchlist = () => {
+  // جلب حلقات موسم محدد
+  const loadSeasonEpisodes = async (seasonNum: number) => {
+    setActiveSeason(seasonNum);
+    setLoadingEpisodes(true);
     try {
-      const wl = JSON.parse(localStorage.getItem('cinema_watchlist') || '[]');
-      let updated;
-      const targetId = media?.id || details?.id;
-      if (inWatchlist) {
-        updated = wl.filter((item: any) => item.id !== targetId);
-        setInWatchlist(false);
+      const res = await fetch(`https://api.themoviedb.org/3/tv/${id}/season/${seasonNum}?api_key=${TMDB_API_KEY}&language=ar-SA`);
+      const sData = await res.json();
+      if (sData.episodes && sData.episodes.length > 0) {
+        setEpisodes(sData.episodes);
       } else {
-        updated = [...wl, {
-          id: targetId,
-          title: media?.title || details?.title || details?.name,
-          poster_path: media?.poster_path || `https://image.tmdb.org/t/p/w500${details?.poster_path}`,
-          vote_average: media?.vote_average || details?.vote_average,
-          media_type: media?.media_type || 'movie'
-        }];
-        setInWatchlist(true);
+        // حلقة افتراضية إذا لم تتوفر ميتاداتا
+        setEpisodes(Array.from({ length: 10 }, (_, i) => ({
+          episode_number: i + 1,
+          name: `الحلقة ${i + 1}`,
+          overview: 'حلقة كاملة مترجمة بدقة 4K VIP.',
+        })));
       }
-      localStorage.setItem('cinema_watchlist', JSON.stringify(updated));
-    } catch (e) {}
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoadingEpisodes(false);
+    }
   };
 
-  const handleShare = () => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    }
+  const handleDownloadClick = () => {
+    window.open(downloadLink, '_blank', 'noopener,noreferrer');
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#08080a] flex items-center justify-center text-white">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-12 h-12 border-4 border-red-600 border-t-transparent rounded-full animate-spin"></div>
-          <span className="text-zinc-400 text-sm font-semibold animate-pulse">جاري تحميل تفاصيل العمل...</span>
-        </div>
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white font-sans" dir="rtl">
+        <div className="w-12 h-12 border-4 border-red-600 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p className="text-sm font-bold text-slate-400">جاري تحميل بيانات العمل السينمائي...</p>
       </div>
     );
   }
 
-  const title = media?.title || details?.title || details?.name || 'تفاصيل الفيلم';
-  const originalTitle = media?.original_title || details?.original_title || details?.original_name;
-  const overview = details?.overview || media?.overview || 'قصة العمل السينمائي متوفرة للمشاهدة المباشرة بأعلى جودة.';
-  const poster = media?.poster_path?.startsWith('http') ? media.poster_path : (details?.poster_path ? `https://image.tmdb.org/t/p/w500${details.poster_path}` : 'https://image.tmdb.org/t/p/w500/q6y0Go1tsGEsmtFryDOJo3dEmqu.jpg');
-  const backdrop = details?.backdrop_path ? `https://image.tmdb.org/t/p/original${details.backdrop_path}` : poster;
-  const rating = details?.vote_average ? details.vote_average.toFixed(1) : (media?.vote_average || '8.5');
-  const releaseYear = (details?.release_date || details?.first_air_date || media?.release_date || '2024').substring(0, 4);
-  const runtime = details?.runtime ? `${Math.floor(details.runtime / 60)}س و ${details.runtime % 60}د` : (details?.episode_run_time?.[0] ? `${details.episode_run_time[0]} دقيقة` : 'ساعتان تقريباً');
-  const genres = details?.genres?.map((g: any) => g.name) || media?.genres || ['سينما بلاس', 'أكشن', 'مترجم'];
-  const cast = details?.credits?.cast?.slice(0, 8) || [];
-  const recommendations = details?.recommendations?.results?.slice(0, 6) || details?.similar?.results?.slice(0, 6) || [];
-  const isTv = (media?.media_type || details?.media_type) === 'tv';
+  if (!media) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white p-4" dir="rtl">
+        <p className="text-lg font-bold mb-4">عذراً، العمل غير متوفر حالياً.</p>
+        <Link href="/" className="px-6 py-2.5 bg-red-600 rounded-xl text-xs font-bold">العودة للرئيسية</Link>
+      </div>
+    );
+  }
+
+  const isTV = media.media_type === 'tv';
+
+  // Schema.org لجوجل (سحر الأرشفة السريعة)
+  const schemaJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': isTV ? 'TVSeries' : 'Movie',
+    'name': media.title,
+    'alternateName': media.original_title,
+    'description': media.overview,
+    'image': media.poster_path,
+    'datePublished': media.release_date,
+    'aggregateRating': {
+      '@type': 'AggregateRating',
+      'ratingValue': media.vote_average ? Number(media.vote_average).toFixed(1) : '8.5',
+      'bestRating': '10',
+      'ratingCount': '1450',
+    },
+  };
 
   return (
-    <div className="min-h-screen bg-[#08080a] text-white pt-16 pb-20 selection:bg-red-600 selection:text-white">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans" dir="rtl">
+      {/* حقن Schema.org في كود الصفحة لمحركات البحث */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(schemaJsonLd) }}
+      />
 
-      {/* 🌟 الهيدر السينمائي العريض مع البوستر والتفاصيل */}
-      <div className="relative w-full min-h-[520px] md:min-h-[580px] flex items-end pb-12 px-4 md:px-12 overflow-hidden">
-        <div 
-          className="absolute inset-0 bg-cover bg-center filter blur-[2px] scale-105"
-          style={{ backgroundImage: `url(${backdrop})` }}
-        >
-          <div className="absolute inset-0 bg-gradient-to-t from-[#08080a] via-[#08080a]/85 to-[#08080a]/40"></div>
-          <div className="absolute inset-0 bg-gradient-to-r from-[#08080a] via-transparent to-[#08080a]/70"></div>
-        </div>
+      {/* خلفية البانر 4K */}
+      <div className="relative w-full h-[45vh] md:h-[60vh] overflow-hidden bg-black">
+        <img
+          src={media.backdrop_path || media.poster_path}
+          alt={media.title}
+          className="w-full h-full object-cover opacity-30 scale-105"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/70 to-transparent"></div>
 
-        <div className="relative z-10 max-w-7xl mx-auto w-full flex flex-col md:flex-row items-center md:items-end gap-8">
-          
-          {/* بوستر الفيلم مع التقييم */}
-          <div className="relative flex-shrink-0 group">
-            <div className="absolute -inset-1 bg-gradient-to-r from-red-600 to-amber-500 rounded-2xl blur-md opacity-40 group-hover:opacity-75 transition duration-500"></div>
-            <img 
-              src={poster} 
-              alt={title}
-              className="relative w-48 sm:w-56 md:w-64 aspect-[2/3] object-cover rounded-2xl shadow-2xl border border-white/10"
-            />
-            <div className="absolute top-3 right-3 bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-1 text-xs font-bold text-yellow-400">
-              <Star className="w-3.5 h-3.5 fill-yellow-400" />
-              <span>{rating}</span>
-            </div>
-          </div>
-
-          {/* تفاصيل العمل وأزرار المشاهدة والتحميل */}
-          <div className="flex-1 space-y-4 text-center md:text-right">
-            
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 text-xs font-bold">
-              <span className="px-3 py-1 bg-red-600 text-white rounded-md shadow-md shadow-red-600/40">
-                {isTv ? 'مسلسل VIP' : 'فيلم سينمائي'}
-              </span>
-              <span className="px-2.5 py-1 bg-zinc-900/90 border border-zinc-700/80 rounded-md text-zinc-300">
-                4K Ultra HD
-              </span>
-              <span className="px-2.5 py-1 bg-zinc-900/90 border border-zinc-700/80 rounded-md text-zinc-300">
-                {releaseYear}
-              </span>
-              <span className="px-2.5 py-1 bg-zinc-900/90 border border-zinc-700/80 rounded-md text-zinc-300 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-red-500" />
-                {runtime}
-              </span>
-              <span className="px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-md">
-                مترجم للعربية
-              </span>
-            </div>
-
-            <div>
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white leading-tight tracking-tight drop-shadow-lg">
-                {title}
-              </h1>
-              {originalTitle && originalTitle !== title && (
-                <p className="text-sm md:text-base text-zinc-400 font-medium mt-1 dir-ltr">
-                  {originalTitle}
-                </p>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-1">
-              {genres.map((g: string, i: number) => (
-                <span key={i} className="text-xs text-zinc-300 bg-white/5 px-3 py-1 rounded-full border border-white/5">
-                  {g}
-                </span>
-              ))}
-            </div>
-
-            {/* الأزرار التفاعلية: المشاهدة، التريلر، المفضلة، المشاركة */}
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-3">
-              <Link
-                href={`/watch/${id}`}
-                className="px-8 py-3.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-black text-sm flex items-center gap-2 shadow-lg shadow-red-600/50 hover:shadow-red-600/80 transition-all transform hover:-translate-y-0.5"
-              >
-                <Play className="w-5 h-5 fill-white" />
-                <span>مشاهدة الفيلم الآن</span>
-              </Link>
-
-              {trailerKey && (
-                <button
-                  onClick={() => setShowTrailer(!showTrailer)}
-                  className="px-5 py-3.5 bg-zinc-900/90 hover:bg-zinc-800 text-white rounded-xl font-bold text-sm border border-zinc-700 flex items-center gap-2 transition"
-                >
-                  <Youtube className="w-5 h-5 text-red-500" />
-                  <span>{showTrailer ? 'إخفاء الإعلان' : 'الإعلان الرسمي (Trailer)'}</span>
-                </button>
-              )}
-
-              <button
-                onClick={toggleWatchlist}
-                className={`p-3.5 rounded-xl border transition flex items-center gap-2 text-sm font-bold ${
-                  inWatchlist 
-                    ? 'bg-red-600/20 border-red-500 text-red-400' 
-                    : 'bg-zinc-900/90 hover:bg-zinc-800 border-zinc-700 text-zinc-300'
-                }`}
-              >
-                <Heart className={`w-5 h-5 ${inWatchlist ? 'fill-red-500 text-red-500' : ''}`} />
-                <span className="hidden sm:inline">{inWatchlist ? 'في قائمتي' : 'أضف لقائمتي'}</span>
-              </button>
-
-              <button
-                onClick={handleShare}
-                className="p-3.5 bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 rounded-xl text-zinc-300 hover:text-white transition flex items-center gap-1.5 text-sm font-bold"
-              >
-                {copied ? <Check className="w-5 h-5 text-green-400" /> : <Share2 className="w-5 h-5" />}
-                <span className="hidden sm:inline">{copied ? 'تم النسخ!' : 'مشاركة'}</span>
-              </button>
-            </div>
-
-          </div>
+        {/* زر الرجوع */}
+        <div className="absolute top-6 right-6 z-20">
+          <Link
+            href="/"
+            className="px-4 py-2 bg-slate-900/80 hover:bg-slate-800 text-slate-200 border border-slate-800 rounded-xl text-xs font-bold backdrop-blur-md transition flex items-center gap-1.5"
+          >
+            ← الرئيسية
+          </Link>
         </div>
       </div>
 
-      {/* 🎬 نافذة الإعلان الترويجي الرسمي (Trailer) */}
-      {showTrailer && trailerKey && (
-        <div className="max-w-5xl mx-auto px-4 py-6 transition-all duration-500">
-          <div className="bg-[#121216] border border-red-600/40 rounded-2xl p-4 shadow-2xl">
-            <div className="flex items-center justify-between mb-3 text-sm font-bold text-zinc-300">
-              <span className="flex items-center gap-2 text-red-500">
-                <Youtube className="w-5 h-5" />
-                الإعلان الترويجي الرسمي (Official Trailer)
+      {/* المحتوى الرئيسي للعمل */}
+      <main className="max-w-6xl w-full mx-auto px-4 md:px-8 -mt-32 md:-mt-44 relative z-10 space-y-8 pb-16">
+        <div className="flex flex-col md:flex-row gap-6 md:gap-8 items-start">
+          {/* البوستر الرسمي */}
+          <div className="w-48 sm:w-60 md:w-72 flex-shrink-0 mx-auto md:mx-0 rounded-3xl overflow-hidden border-2 border-slate-800 shadow-2xl bg-slate-900">
+            <img src={media.poster_path} alt={media.title} className="w-full h-auto object-cover" />
+          </div>
+
+          {/* التفاصيل والأزرار */}
+          <div className="flex-1 space-y-4 text-center md:text-right">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
+              <span className="bg-red-600 text-white text-[10px] font-black px-2.5 py-0.5 rounded-md uppercase">
+                {isTV ? 'مسلسل VIP' : 'فيلم VIP'}
               </span>
-              <button onClick={() => setShowTrailer(false)} className="text-zinc-400 hover:text-white">✕ إغلاق</button>
+              <span className="text-amber-400 font-bold text-xs bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-md">
+                ⭐ {media.vote_average ? Number(media.vote_average).toFixed(1) : '8.5'} / 10
+              </span>
+              <span className="text-slate-400 text-xs">{media.release_date}</span>
+              <span className="text-emerald-400 text-xs font-bold">● مترجم للعربية 100%</span>
             </div>
-            <div className="relative aspect-video rounded-xl overflow-hidden bg-black">
-              <iframe
-                src={`https://www.youtube.com/embed/${trailerKey}?autoplay=1`}
-                className="w-full h-full border-0"
-                allowFullScreen
-                allow="autoplay; encrypted-media"
-              ></iframe>
+
+            <h1 className="text-2xl sm:text-4xl md:text-5xl font-black text-white leading-tight">
+              {media.title}
+            </h1>
+            {media.original_title && (
+              <p className="text-slate-400 text-xs font-mono">{media.original_title}</p>
+            )}
+
+            {/* التصنيفات */}
+            {media.genres && (
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-1.5 pt-1">
+                {media.genres.map((g: string, i: number) => (
+                  <span key={i} className="text-[11px] bg-slate-900/90 text-slate-300 border border-slate-800 px-3 py-1 rounded-xl">
+                    {g}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <p className="text-slate-300 text-xs sm:text-sm leading-relaxed max-w-2xl pt-2">
+              {media.overview}
+            </p>
+
+            {/* أزرار المشاهدة والتحميل */}
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-4">
+              {!isTV && (
+                <Link
+                  href={`/watch/${media.id}`}
+                  className="px-8 py-3.5 bg-red-600 hover:bg-red-700 text-white text-sm font-black rounded-2xl shadow-xl shadow-red-600/30 transition flex items-center gap-2 active:scale-95"
+                >
+                  ▶️ مشاهدة الفيلم الآن 4K
+                </Link>
+              )}
+
+              <button
+                onClick={handleDownloadClick}
+                className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-2xl text-xs sm:text-sm font-bold transition flex items-center gap-2"
+              >
+                📥 تحميل مباشر (1080p / 720p)
+              </button>
             </div>
           </div>
         </div>
-      )}
 
-      {/* 📑 القصة وطاقم العمل والممثلين والتحميل */}
-      <div className="max-w-7xl mx-auto px-4 md:px-8 pt-10 grid grid-cols-1 lg:grid-cols-3 gap-8">
-        
-        {/* العمود الأيمن */}
-        <div className="lg:col-span-2 space-y-8">
-          
-          {/* قصة العمل */}
-          <div className="bg-[#121216] border border-zinc-800/80 rounded-2xl p-6 space-y-3">
-            <h3 className="text-lg font-black text-white flex items-center gap-2">
-              <Info className="w-5 h-5 text-red-500" />
-              <span>قصة العمل:</span>
-            </h3>
-            <p className="text-zinc-300 leading-relaxed text-sm md:text-base">
-              {overview}
-            </p>
-          </div>
-
-          {/* طاقم الممثلين مع صورهم وأدوارهم */}
-          {cast.length > 0 && (
-            <div className="bg-[#121216] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
-              <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <Users className="w-5 h-5 text-red-500" />
-                <span>أبرز نجوم وطاقم العمل:</span>
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                {cast.map((actor: any) => (
-                  <div key={actor.id} className="flex items-center gap-3 bg-zinc-900/60 p-2.5 rounded-xl border border-zinc-800">
-                    <img 
-                      src={actor.profile_path ? `https://image.tmdb.org/t/p/w185${actor.profile_path}` : 'https://image.tmdb.org/t/p/w185/q6y0Go1tsGEsmtFryDOJo3dEmqu.jpg'} 
-                      alt={actor.name}
-                      className="w-12 h-12 rounded-full object-cover border border-zinc-700 flex-shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <h4 className="text-xs font-bold text-white truncate">{actor.name}</h4>
-                      <p className="text-[11px] text-zinc-400 truncate">{actor.character || 'دور رئيسي'}</p>
-                    </div>
-                  </div>
-                ))}
+        {/* قسم المسلسلات: اختيار المواسم والحلقات */}
+        {isTV && (
+          <section className="bg-slate-900/50 border border-slate-800 rounded-3xl p-5 md:p-7 space-y-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-white flex items-center gap-2">
+                  📺 حلقات ومواسم المسلسل
+                </h3>
+                <p className="text-xs text-slate-400">اختر الحلقة للمشاهدة المباشرة فوراً بسيرفرات فائقة السرعة</p>
               </div>
-            </div>
-          )}
 
-          {/* أعمال مقترحة ومشابهة */}
-          {recommendations.length > 0 && (
-            <div className="space-y-4">
-              <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <Film className="w-5 h-5 text-red-500" />
-                <span>أعمال قد تنال إعجابك أيضاً:</span>
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
-                {recommendations.map((item: any) => (
-                  <Link 
-                    key={item.id} 
-                    href={`/media/${item.id}`} 
-                    className="group relative rounded-xl overflow-hidden border border-zinc-800 bg-zinc-900 hover:border-red-600 transition"
+              {/* أزرار اختيار الموسم */}
+              {seasons.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1">
+                  {seasons.map((s) => (
+                    <button
+                      key={s.season_number}
+                      onClick={() => loadSeasonEpisodes(s.season_number)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                        activeSeason === s.season_number
+                          ? 'bg-red-600 text-white shadow-md'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {s.name || `الموسم ${s.season_number}`}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* شبكة الحلقات */}
+            {loadingEpisodes ? (
+              <div className="p-8 text-center text-xs text-slate-400">جاري جلب حلقات الموسم {activeSeason}...</div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                {episodes.map((ep) => (
+                  <Link
+                    key={ep.episode_number}
+                    href={`/watch/${media.id}?season=${activeSeason}&episode=${ep.episode_number}`}
+                    className="group bg-slate-950 border border-slate-800/80 hover:border-red-500 rounded-2xl p-3 transition flex flex-col justify-between hover:-translate-y-1 shadow-md"
                   >
-                    <img 
-                      src={item.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : poster} 
-                      alt={item.title || item.name}
-                      className="w-full aspect-[2/3] object-cover group-hover:scale-105 transition duration-300"
-                    />
-                    <div className="p-2 text-center">
-                      <h4 className="text-xs font-bold text-zinc-200 group-hover:text-red-400 truncate">
-                        {item.title || item.name}
+                    <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-900 mb-2.5">
+                      <img
+                        src={ep.still_path ? `https://image.tmdb.org/t/p/w300${ep.still_path}` : media.backdrop_path || media.poster_path}
+                        alt={ep.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition"
+                      />
+                      <div className="absolute top-2 right-2 bg-red-600 text-white text-[9px] font-black px-2 py-0.5 rounded shadow">
+                        الحلقة {ep.episode_number}
+                      </div>
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-white group-hover:text-red-400 transition truncate">
+                        {ep.name || `الحلقة ${ep.episode_number}`}
                       </h4>
-                      <span className="text-[10px] text-zinc-500">
-                        {item.vote_average ? `⭐ ${item.vote_average.toFixed(1)}` : ''}
-                      </span>
+                      <p className="text-[10px] text-slate-400 line-clamp-2 mt-1">
+                        {ep.overview || 'مشاهدة الحلقة كاملة بجودة عالية وسيرفرات VIP.'}
+                      </p>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-slate-900 flex items-center justify-between text-[10px]">
+                      <span className="text-emerald-400 font-bold">▶️ مشاهدة الآن</span>
+                      <span className="text-slate-500">{media.release_date?.substring(0, 4)}</span>
                     </div>
                   </Link>
                 ))}
               </div>
+            )}
+          </section>
+        )}
+
+        {/* الممثلون وطاقم العمل */}
+        {media.cast_list && media.cast_list.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="text-base font-black text-white">🎭 أبطال العمل والنجوم:</h3>
+            <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none">
+              {media.cast_list.map((c: any, i: number) => (
+                <div key={i} className="flex-shrink-0 w-24 text-center">
+                  <div className="w-20 h-20 mx-auto rounded-full overflow-hidden border border-slate-800 bg-slate-900 mb-2">
+                    <img src={c.profile_path || 'https://placehold.co/100x100?text=Actor'} alt={c.name} className="w-full h-full object-cover" />
+                  </div>
+                  <p className="text-xs font-bold text-white truncate">{c.name}</p>
+                  <p className="text-[10px] text-slate-500 truncate">{c.character}</p>
+                </div>
+              ))}
             </div>
-          )}
+          </section>
+        )}
 
-        </div>
-
-        {/* العمود الأيسر: بطاقة البيانات + التحميل */}
-        <div className="space-y-6">
-
-          <div className="bg-[#121216] border border-zinc-800/80 rounded-2xl p-6 space-y-4">
-            <h3 className="text-base font-black text-white border-b border-zinc-800 pb-3">
-              بطاقة معلومات العمل
-            </h3>
-
-            <div className="space-y-3 text-xs">
-              <div className="flex justify-between py-1.5 border-b border-zinc-800/50">
-                <span className="text-zinc-400">التصنيف:</span>
-                <span className="font-bold text-zinc-200">{genres.join('، ')}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-zinc-800/50">
-                <span className="text-zinc-400">سنة الإنتاج:</span>
-                <span className="font-bold text-zinc-200">{releaseYear}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-zinc-800/50">
-                <span className="text-zinc-400">التقييم:</span>
-                <span className="font-bold text-yellow-400 flex items-center gap-1">
-                  <Star className="w-3.5 h-3.5 fill-yellow-400" />
-                  {rating} / 10
-                </span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-zinc-800/50">
-                <span className="text-zinc-400">المدة:</span>
-                <span className="font-bold text-zinc-200">{runtime}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-zinc-800/50">
-                <span className="text-zinc-400">اللغة:</span>
-                <span className="font-bold text-zinc-200">
-                  {details?.original_language === 'en' ? 'الإنجليزية (مترجم)' : details?.original_language === 'ar' ? 'العربية' : details?.original_language || 'أصلي'}
-                </span>
-              </div>
+        {/* الإعلان الترويجي الرسمي (Trailer) */}
+        {trailerKey && (
+          <section className="space-y-3">
+            <h3 className="text-base font-black text-white">🎬 الإعلان الترويجي الرسمي (Trailer):</h3>
+            <div className="aspect-video w-full max-w-3xl rounded-3xl overflow-hidden border border-slate-800 bg-black shadow-xl">
+              <iframe
+                src={`https://www.youtube.com/embed/${trailerKey}`}
+                className="w-full h-full border-0"
+                allowFullScreen
+                title="Trailer"
+              />
             </div>
+          </section>
+        )}
+      </main>
 
-            <Link
-              href={`/watch/${id}`}
-              className="w-full py-3 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              <span>فتح مشغل الفيديو الآن</span>
-            </Link>
-          </div>
-
-          {/* أزرار التحميل */}
-          <div className="bg-gradient-to-br from-[#121216] to-[#1a1414] border border-zinc-800 rounded-2xl p-6 space-y-4">
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              <Download className="w-5 h-5 text-emerald-400" />
-              <span>تحميل مباشر بأعلى جودة:</span>
-            </h3>
-
-            <div className="space-y-2.5 pt-2">
-              <a
-                href={DIRECT_AD_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl font-bold text-xs flex items-center justify-between transition shadow-lg shadow-emerald-600/20"
-              >
-                <span>تحميل 1080p Full HD</span>
-                <span className="bg-black/30 px-2 py-0.5 rounded text-[10px]">مباشر</span>
-              </a>
-
-              <a
-                href={DIRECT_AD_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-3 px-4 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 rounded-xl font-bold text-xs flex items-center justify-between transition border border-zinc-700"
-              >
-                <span>تحميل 720p HD</span>
-                <span className="bg-black/30 px-2 py-0.5 rounded text-[10px]">مباشر</span>
-              </a>
-            </div>
-          </div>
-
-        </div>
-
-      </div>
-
+      {/* الفوتر */}
+      <footer className="mt-auto bg-slate-950 border-t border-slate-900 py-6 text-center text-xs text-slate-500">
+        منصة سينما بلاس VIP — بوابتك السينمائية الأولى لمشاهدة أحدث الأفلام والمسلسلات مجاناً
+      </footer>
     </div>
   );
 }
